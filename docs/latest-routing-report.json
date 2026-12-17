@@ -1,0 +1,191 @@
+{
+  "generatedAt": "2026-12-17T06:28:58.540Z",
+  "nodeVersion": "22.18.0",
+  "tunnelSetupMs": 12127,
+  "iterations": 3,
+  "passed": true,
+  "outboundFlows": [
+    {
+      "flow": "Nym topology & exit discovery",
+      "destination": "https://validator.nymtech.net",
+      "route": "clearnet",
+      "reason": "Required by Nym mix-tunnel to discover topology & gateways before packets enter mixnet."
+    },
+    {
+      "flow": "Nym entry gateway WebSocket",
+      "destination": "wss://<entry-gateway>:9001",
+      "route": "clearnet",
+      "reason": "Encrypted Sphinx mixnet packet transport to entry node (sees caller IP, never HTTP target)."
+    },
+    {
+      "flow": "IP echo check",
+      "destination": "https://api.ipify.org",
+      "route": "mixnet",
+      "reason": ""
+    },
+    {
+      "flow": "BSC Testnet RPC (ethers mixGetUrl)",
+      "destination": "https://bsc-testnet-dataseed.bnbchain.org",
+      "route": "mixnet",
+      "reason": ""
+    },
+    {
+      "flow": "BSC Mainnet RPC (viem/ethers mixnet)",
+      "destination": "https://bsc-dataseed.bnbchain.org",
+      "route": "mixnet",
+      "reason": ""
+    },
+    {
+      "flow": "Pre-sign dApp security intelligence",
+      "destination": "https://api.shipbastion.com/v1/quick-score",
+      "route": "mixnet",
+      "reason": ""
+    },
+    {
+      "flow": "Clearnet latency & IP baseline (--report)",
+      "destination": "same destinations during baseline phase only",
+      "route": "clearnet",
+      "reason": "Explicit measurement baseline marked phase=baseline outside normal app mode."
+    }
+  ],
+  "sourceIp": {
+    "echoUrl": "https://api.ipify.org",
+    "mixnetIp": "185.100.86.115",
+    "directIpRedacted": "REDACTED (direct IP verified != Nym exit IP)",
+    "differ": true
+  },
+  "bypassCheck": {
+    "nodeVersion": "22.18.0",
+    "tunnelHosts": [
+      "validator.nymtech.net:443",
+      "nym-exit.node17.vinlexnodes.xyz:9001"
+    ],
+    "countsByHostPhase": {
+      "validator.nymtech.net:443 (setup)": 3,
+      "nym-exit.node17.vinlexnodes.xyz:9001 (setup)": 2
+    },
+    "appConnectionCount": 0,
+    "baselineConnectionCount": 0,
+    "bypassHosts": [],
+    "appUdpCount": 0,
+    "passed": true,
+    "limits": "Node net.client.socket sees new TCP socket attempts in this thread; tunnel hosts observed during setup remain allowlisted for topology refresh; pooled/reused sockets, child processes, and OS getaddrinfo calls are outside net.client.socket."
+  },
+  "leakSelfTestPassed": true,
+  "latencyBenchmarks": [
+    {
+      "flow": "Echo IP (https://api.ipify.org)",
+      "mixnetMedianMs": 832,
+      "mixnetRunsMs": [
+        2326,
+        832,
+        794
+      ],
+      "directMedianMs": 633,
+      "directRunsMs": [
+        633,
+        698,
+        217
+      ]
+    },
+    {
+      "flow": "BSC Testnet eth_blockNumber (ethers)",
+      "mixnetMedianMs": 1189,
+      "mixnetRunsMs": [
+        9906,
+        1189,
+        941
+      ],
+      "directMedianMs": 377,
+      "directRunsMs": [
+        926,
+        200,
+        377
+      ]
+    },
+    {
+      "flow": "BSC Mainnet eth_blockNumber (viem)",
+      "mixnetMedianMs": 1230,
+      "mixnetRunsMs": [
+        10060,
+        1230,
+        929
+      ],
+      "directMedianMs": 396,
+      "directRunsMs": [
+        2428,
+        317,
+        396
+      ]
+    },
+    {
+      "flow": "BSC Mainnet USDT eth_getCode + block (viem+ethers)",
+      "mixnetMedianMs": 4068,
+      "mixnetRunsMs": [
+        2051,
+        4068,
+        4268
+      ],
+      "directMedianMs": 1128,
+      "directRunsMs": [
+        2028,
+        583,
+        1128
+      ]
+    },
+    {
+      "flow": "ShipBastion quick-score API",
+      "mixnetMedianMs": 1313,
+      "mixnetRunsMs": [
+        15765,
+        916,
+        1313
+      ],
+      "directMedianMs": 245,
+      "directRunsMs": [
+        2776,
+        245,
+        217
+      ]
+    }
+  ],
+  "sampleScan": {
+    "network": {
+      "key": "bsc-testnet",
+      "name": "BNB Smart Chain Testnet",
+      "chainId": 97,
+      "rpcUrl": "https://bsc-testnet-dataseed.bnbchain.org"
+    },
+    "blockNumber": 148954529,
+    "gasPriceWei": "100000000",
+    "target": {
+      "address": "0xae13d989daC2f0dEbFf460aC112a837C89BAa7cd",
+      "isContract": true,
+      "bytecodeBytes": 3124,
+      "bytecodeSha256": "e96eee25c3a063ffcfbe4ae2aa2c44e5c99ddf236adb7828676f6fd7f8605742",
+      "proxyImplementation": null
+    },
+    "token": {
+      "detected": true,
+      "name": "Wrapped BNB",
+      "symbol": "WBNB",
+      "decimals": 18,
+      "totalSupply": "277587384051674229449254",
+      "allowance": null
+    },
+    "domainSecurity": {
+      "status": 200,
+      "domain": "shipbastion.com",
+      "overallScore": 83,
+      "grade": "B",
+      "criticalIssues": 0,
+      "elapsedMs": 4315
+    },
+    "policy": {
+      "policyScore": 90,
+      "verdict": "ALLOW",
+      "minDomainScore": 55,
+      "findings": []
+    }
+  }
+}

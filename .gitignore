@@ -1,0 +1,8 @@
+node_modules/
+.env
+.secrets/
+docs/app.bundle.js
+docs/app.bundle.js.map
+web/app.bundle.js
+*.local.json
+.DS_Store

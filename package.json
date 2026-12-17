@@ -1,0 +1,26 @@
+{
+  "name": "vibeshield-nym-bsc",
+  "version": "0.1.0",
+  "description": "Nym mixnet-routed BNB Chain security guard, private RPC/API scanner, browser CSP leak-blocker, and automated 4-part Routing Report.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.17.0"
+  },
+  "license": "MIT",
+  "scripts": {
+    "build:web": "node scripts/build-web.mjs",
+    "test": "node --test test/*.test.mjs",
+    "report": "node src/cli.mjs routing-report",
+    "scan": "node src/cli.mjs scan",
+    "leak-check": "node src/cli.mjs leak-check",
+    "serve": "node src/server.mjs"
+  },
+  "dependencies": {
+    "@nymproject/mix-fetch": "^3.1.2",
+    "ethers": "^6.17.0",
+    "viem": "^2.21.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}
