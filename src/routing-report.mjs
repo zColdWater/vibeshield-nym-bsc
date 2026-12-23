@@ -1,4 +1,9 @@
-import { BSC_NETWORKS, BSC_PRESETS, inspectBscTarget } from './bsc-guard.mjs';
+import {
+  BSC_NETWORKS,
+  BSC_PRESETS,
+  buildPolicyGatedOfflineBscTx,
+  inspectBscTarget,
+} from './bsc-guard.mjs';
 import { SocketBypassMonitor } from './bypass-monitor.mjs';
 import {
   closeTunnel,
@@ -8,6 +13,7 @@ import {
   ensureTunnel,
   fetchJsonWith,
   mixFetch,
+  mixFetchWithRetry,
   probeSourceIp,
   redactClientIp,
 } from './nym-transport.mjs';
@@ -106,12 +112,13 @@ ${socketRows}
 |---|---:|---:|---:|
 ${benchRows}
 
-## 5. End-to-End Live BNB Chain Security Scan Sample
+## 5. End-to-End Live BNB Chain Security Scan & Tx Gate Sample
 
 - **Network:** \`${report.sampleScan.network.name}\` (\`chainId=${report.sampleScan.network.chainId}\`, blk \`${report.sampleScan.blockNumber}\`)
-- **Target Contract:** \`${report.sampleScan.target.address}\` (\`bytecodeBytes=${report.sampleScan.target.bytecodeBytes}\`, token=\`${report.sampleScan.token.symbol ?? 'N/A'}\`)
+- **Target Contract:** \`${report.sampleScan.target.address}\` (\`bytecodeBytes=${report.sampleScan.target.bytecodeBytes}\`, token=\`${report.sampleScan.token.symbol ?? 'N/A'}\`, proxy=\`${report.sampleScan.target.proxyImplementation ?? 'none'}\`)
+- **Pre-Sign Call Simulation (\`eth_estimateGas\` via Nym):** \`${report.sampleScan.simulation ? (report.sampleScan.simulation.ok ? `ok (selector=${report.sampleScan.simulation.selector}, gas=${report.sampleScan.simulation.gasEstimate})` : `reverted (${report.sampleScan.simulation.error})`) : 'skipped'}\`
 - **Companion dApp Security (\`api.shipbastion.com\` via Nym):** \`score=${report.sampleScan.domainSecurity?.overallScore ?? 'N/A'}/100\` (\`${report.sampleScan.domainSecurity?.grade ?? 'N/A'}\`), \`criticals=${report.sampleScan.domainSecurity?.criticalIssues ?? 0}\`
-- **Policy Verdict:** **${report.sampleScan.policy.verdict}** (\`policyScore=${report.sampleScan.policy.policyScore}/100\`)
+- **Policy Verdict:** **${report.sampleScan.policy.verdict}** (\`policyScore=${report.sampleScan.policy.policyScore}/100\`)${report.sampleSignedTx ? `\n- **Policy-Gated Offline EIP-155 Tx:** \`action=${report.sampleSignedTx.action}\`, \`txHash=${report.sampleSignedTx.txHash}\`, \`verified=${report.sampleSignedTx.signatureVerified}\`` : ''}
 `;
 }
 
@@ -160,10 +167,10 @@ export async function generateLiveRoutingReport({ iterations = 3, preferredGatew
     const nymMainViem = createBscViemClient({ ...bscMain, fetchFn: mixFetch });
     const nymTestViem = createBscViemClient({ ...bscTest, fetchFn: mixFetch });
 
-    const mixnetEcho = await withRetry('initial_echo', () => probeSourceIp(mixFetch));
+    const mixnetEcho = await withRetry('initial_echo', () => probeSourceIp(mixFetch), 0);
 
     const mixnetFlows = {
-      echoIp: await timeCalls('mixnet_echo', iterations, () => probeSourceIp(mixFetch, [mixnetEcho.url])),
+      echoIp: await timeCalls('mixnet_echo', iterations, () => probeSourceIp(mixFetchWithRetry, [mixnetEcho.url])),
       bscTestnetBlock: await timeCalls('mixnet_bsc_testnet', iterations, () => nymTestEthers.send('eth_blockNumber', [])),
       bscMainnetBlock: await timeCalls('mixnet_bsc_mainnet', iterations, () =>
         nymMainViem.request({ method: 'eth_blockNumber' })
@@ -174,7 +181,10 @@ export async function generateLiveRoutingReport({ iterations = 3, preferredGatew
         return { balance: balance.toString(), codeLen: code.length };
       }),
       shipbastionQuickScore: await timeCalls('mixnet_shipbastion', iterations, () =>
-        fetchJsonWith(mixFetch, 'https://api.shipbastion.com/v1/quick-score?url=https://shipbastion.com')
+        fetchJsonWith(mixFetch, 'https://api.shipbastion.com/v1/quick-score?domain=https://shipbastion.com', {
+          timeoutMs: 45_000,
+          retries: 1,
+        })
       ),
     };
 
@@ -182,12 +192,19 @@ export async function generateLiveRoutingReport({ iterations = 3, preferredGatew
       networkKey: 'bsc-testnet',
       address: BSC_PRESETS['wbnb-testnet'].address,
       domain: 'https://shipbastion.com',
-      fetchImpl: mixFetch,
+      owner: '0x1111111111111111111111111111111111111111',
+      spender: BSC_PRESETS['pancake-testnet'].address,
+      fetchImpl: mixFetchWithRetry,
       ethersProvider: nymTestEthers,
       viemClient: nymTestViem,
     });
+    const sampleSignedTx = await buildPolicyGatedOfflineBscTx({
+      scanResult: sampleScan,
+      action: 'revoke',
+      spender: BSC_PRESETS['pancake-testnet'].address,
+    });
 
-    const bypassCheck = monitor.assertNoAppBypass();
+    monitor.assertNoAppBypass();
 
     monitor.setPhase('baseline');
     const directMainEthers = createDirectEthersProvider(bscMain.rpcUrl, bscMain.chainId);
@@ -209,10 +226,12 @@ export async function generateLiveRoutingReport({ iterations = 3, preferredGatew
         return { balance: balance.toString(), codeLen: code.length };
       }),
       shipbastionQuickScore: await timeCalls('direct_shipbastion', iterations, () =>
-        fetchJsonWith(fetch, 'https://api.shipbastion.com/v1/quick-score?url=https://shipbastion.com')
+        fetchJsonWith(fetch, 'https://api.shipbastion.com/v1/quick-score?domain=https://shipbastion.com')
       ),
     };
 
+    // Snapshot after baseline so baselineConnectionCount and countsByHostPhase capture direct baseline traffic.
+    const bypassCheck = monitor.assertNoAppBypass();
     const leakSelfTest = await verifyBypassDetectorCatchesLeak(mixnetEcho.url);
 
     const ipDiffer = mixnetEcho.ip !== directEcho.ip;
@@ -225,6 +244,7 @@ export async function generateLiveRoutingReport({ iterations = 3, preferredGatew
       outboundFlows: [
         { flow: 'Nym topology & exit discovery', destination: 'https://validator.nymtech.net', route: 'clearnet', reason: 'Required by Nym mix-tunnel to discover topology & gateways before packets enter mixnet.' },
         { flow: 'Nym entry gateway WebSocket', destination: 'wss://<entry-gateway>:9001', route: 'clearnet', reason: 'Encrypted Sphinx mixnet packet transport to entry node (sees caller IP, never HTTP target).' },
+        { flow: 'DoH DNS resolution inside WASM', destination: 'https://8.8.8.8/dns-query (fallback 1.1.1.1 / 9.9.9.9)', route: 'mixnet', reason: 'Executed inside smolmix-wasm over the IPR exit IP; prevents local OS UDP :53 DNS leaks.' },
         { flow: 'IP echo check', destination: mixnetEcho.url, route: 'mixnet', reason: '' },
         { flow: 'BSC Testnet RPC (ethers mixGetUrl)', destination: bscTest.rpcUrl, route: 'mixnet', reason: '' },
         { flow: 'BSC Mainnet RPC (viem/ethers mixnet)', destination: bscMain.rpcUrl, route: 'mixnet', reason: '' },
@@ -247,7 +267,12 @@ export async function generateLiveRoutingReport({ iterations = 3, preferredGatew
         { flow: 'ShipBastion quick-score API', mixnetMedianMs: mixnetFlows.shipbastionQuickScore.medianMs, mixnetRunsMs: mixnetFlows.shipbastionQuickScore.runsMs, directMedianMs: directFlows.shipbastionQuickScore.medianMs, directRunsMs: directFlows.shipbastionQuickScore.runsMs },
       ],
       sampleScan,
+      sampleSignedTx,
     };
+
+    if (ipDiffer && directEcho.ip && JSON.stringify(report).includes(directEcho.ip)) {
+      throw new Error('Privacy redaction guard triggered: raw direct IP detected in generated report.');
+    }
 
     return report;
   } finally {

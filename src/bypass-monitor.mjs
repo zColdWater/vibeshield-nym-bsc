@@ -95,13 +95,11 @@ export class SocketBypassMonitor {
     const tunnelHosts = new Set(
       this.connections.filter((c) => c.phase === 'setup').map((c) => `${c.host}:${c.port}`)
     );
-    const tunnelHostNames = new Set(
-      this.connections.filter((c) => c.phase === 'setup').map((c) => c.host)
-    );
     const appConnections = this.connections.filter((c) => c.phase === 'app');
     const baselineConnections = this.connections.filter((c) => c.phase === 'baseline');
+    // Require exact host:port parity with setup tunnel sockets so unexpected ports are caught.
     const bypassConnections = appConnections.filter((c) =>
-      this.allowTunnelHostsAfterSetup ? !tunnelHostNames.has(c.host) : !tunnelHosts.has(`${c.host}:${c.port}`)
+      this.allowTunnelHostsAfterSetup ? !tunnelHosts.has(`${c.host}:${c.port}`) : true
     );
     const appUdp = this.udpSockets.filter((u) => u.phase === 'app');
 

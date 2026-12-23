@@ -2,23 +2,31 @@ import { disconnectMixTunnel, mixFetch, mixGetUrl, setupMixTunnel } from '@nympr
 import { FetchRequest, JsonRpcProvider } from 'ethers';
 import { createPublicClient, http } from 'viem';
 import { bsc, bscTestnet } from 'viem/chains';
+import { fetchJsonWith } from './policy.mjs';
 
 const IP_REGEX = /^(?:\d{1,3}\.){3}\d{1,3}$|^[0-9a-f]*:[0-9a-f:.]+$/i;
 
 export const DEFAULT_ECHO_URLS = [
-  'https://api.ipify.org',
   'https://icanhazip.com',
-  'https://checkip.amazonaws.com',
+  'https://api.ipify.org',
+];
+
+export const DEFAULT_DOH_ENDPOINTS = [
+  'https://8.8.8.8/dns-query',
+  'https://1.1.1.1/dns-query',
+  'https://9.9.9.9/dns-query',
 ];
 
 export const DEFAULT_VERIFIED_GATEWAYS = [
-  '4i5nf3okg2dxVkSrewkVBpKcpuJoyTTrhiithXaUvu1Y',
-  'F71XSwstAbp1iciiyHZDGSuXZ1GFxzYtPzPLJ8DGCSor',
+  '5XjrYTRu5j5npwtMenq5vanVtDBREu3iX5yymS8qxnu9',
+  '5k434EhsMhrsFJVnupQzmjx8bK5qRqBtEhR4pv1EGLdi',
+  '2xU4CBE6QiiYt6EyBXSALwxkNvM7gqJfjHXaMkjiFmYW',
 ];
 
 export const DEFAULT_VERIFIED_IPRS = [
-  'mtXqLpCZkncMP92AtMuf7YY1f5MvdsgG3TbFWQnHiR7.9vTQwTN8z4PfoGakGYEYnDnituCe41muykNFADJCvU7B@GTtg1mUX3dYC41FF5551d4pk9DPxycuVURCQMFevfYJa',
-  'AAZxhEHECMNaM9pyDjZsuqdFhkgP1ipgAqeWDdKeHSCC.27Eg3yHsgzMsRUVA12bJhC8uEFud7K4CnPLGQAZypSvN@2PBsVbunvBDgSk8ZNpJ5fns5eDKeEjmuDbHq5hXoSH7T',
+  'AnSgua8vSzD5Tw6XB5AocTgAS4NCNA4pSuXNsWVjPBEw.CoPyxt8nbgEmWibEtysMkqQkaWJuXUk5DiEyxpkqVHoW@5XjrYTRu5j5npwtMenq5vanVtDBREu3iX5yymS8qxnu9',
+  'FesqhBptu1UJRGZVcvqkGxg6MKPjzPSbr5NiUX4hZnA3.3GAMzQ9sBFykV8jV82Bz3U7QYoGrNz2bYoUeofn5BkMK@5k434EhsMhrsFJVnupQzmjx8bK5qRqBtEhR4pv1EGLdi',
+  'EHd4ateeBymST92RBwtDzZRCzUt4wtiyP2zHMmUbSXgA.EzYvbcTnW834VuzsfED1d19GuARLkPKdXMRq8dC3UjBn@2xU4CBE6QiiYt6EyBXSALwxkNvM7gqJfjHXaMkjiFmYW',
 ];
 
 let tunnelPromise;
@@ -39,13 +47,19 @@ export function ensureTunnel(opts = {}) {
         : opts.preferredGateway ?? process.env.NYM_GATEWAY ?? DEFAULT_VERIFIED_GATEWAYS[0];
 
     const iprChoice =
-      opts.preferredIpr === 'auto' ? undefined : opts.preferredIpr ?? process.env.NYM_IPR ?? undefined;
+      opts.preferredIpr === 'auto'
+        ? undefined
+        : opts.preferredIpr ??
+          process.env.NYM_IPR ??
+          (gatewayChoice === DEFAULT_VERIFIED_GATEWAYS[0] ? DEFAULT_VERIFIED_IPRS[0] : undefined);
 
     const mergedOpts = {
       disableCoverTraffic: true,
       disablePoissonTraffic: true,
       connectTimeoutMs: 25_000,
       iprAttemptTimeoutMs: 25_000,
+      dohEndpoints: DEFAULT_DOH_ENDPOINTS,
+      dnsTimeoutMs: 18_000,
       ...opts,
       ...(gatewayChoice ? { preferredGateway: gatewayChoice } : {}),
       ...(iprChoice ? { preferredIpr: iprChoice } : {}),
@@ -89,41 +103,94 @@ export async function closeTunnel() {
 }
 
 /**
- * Fetches JSON via any standard `fetch`-compatible transport (`mixFetch` or clearnet `fetch`).
- * Shared across mixnet and baseline comparison callers to avoid transport drift.
- * @param {typeof fetch} fetchImpl
+ * Retries transient Nym mixFetch failures caused by Sphinx packet drops on cold TLS handshakes.
  * @param {string} url
- * @param {{ timeoutMs?: number, headers?: Record<string, string>, method?: string, body?: string }} [opts]
+ * @param {RequestInit & { retries?: number, timeoutMs?: number }} [opts]
  */
-export async function fetchJsonWith(fetchImpl, url, opts = {}) {
-  const { timeoutMs = 30_000, headers = {}, method = 'GET', body } = opts;
-  const response = await fetchImpl(url, {
-    method,
-    headers: { accept: 'application/json', ...headers },
-    body,
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  const text = await response.text();
-  let json = null;
-  try {
-    json = JSON.parse(text);
-  } catch {
-    json = null;
+export async function mixFetchWithRetry(url, opts = {}) {
+  const { retries = 2, timeoutMs = 40_000, ...init } = opts;
+  let lastErr;
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    try {
+      return await mixFetch(url, {
+        ...init,
+        signal: init.signal ?? AbortSignal.timeout(timeoutMs),
+      });
+    } catch (err) {
+      lastErr = err;
+    }
   }
-  return { status: response.status, ok: response.ok, text, json };
+  throw lastErr;
 }
 
 /**
- * Creates an `ethers` v6 `JsonRpcProvider` whose RPC requests route via `mixGetUrl`
+ * Retries transient ethers JSON-RPC timeouts over Nym using an isolated per-attempt AbortController
+ * so a single timed-out attempt does not permanently poison ethers' FetchCancelSignal.
+ * @param {import('ethers').FetchRequest} req
+ * @param {import('ethers').FetchCancelSignal} [cancelSignal]
+ * @param {number} [retries]
+ */
+export async function mixGetUrlWithRetry(req, cancelSignal, retries = 2) {
+  const ethersError = (message, code) => Object.assign(new Error(message), { code });
+  if (cancelSignal?.cancelled) throw ethersError('request cancelled', 'CANCELLED');
+  const protocol = req.url.split(':')[0].toLowerCase();
+  if (protocol !== 'https' && req.credentials && !req.allowInsecureAuthentication) {
+    throw ethersError('insecure authorized connections unsupported', 'UNSUPPORTED_OPERATION');
+  }
+  const perAttemptMs = Math.min(req.timeout || 25_000, 28_000);
+  let lastErr;
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    if (cancelSignal?.cancelled) throw ethersError('request cancelled', 'CANCELLED');
+    const abort = new AbortController();
+    let userCancelled = false;
+    cancelSignal?.addListener(() => {
+      userCancelled = true;
+      abort.abort(ethersError('request cancelled', 'CANCELLED'));
+    });
+    const timer = setTimeout(
+      () => abort.abort(ethersError(`request timed out after ${perAttemptMs} ms`, 'TIMEOUT')),
+      perAttemptMs
+    );
+    try {
+      const res = await mixFetch(req.url, {
+        method: req.method,
+        headers: req.headers,
+        body: req.body ?? undefined,
+        signal: abort.signal,
+      });
+      const headers = {};
+      res.headers.forEach((value, name) => {
+        headers[name] = headers[name] === undefined ? value : `${headers[name]}, ${value}`;
+      });
+      return {
+        statusCode: res.status,
+        statusMessage: res.statusText,
+        headers,
+        body: new Uint8Array(await res.arrayBuffer()),
+      };
+    } catch (err) {
+      lastErr = err;
+      if (userCancelled || cancelSignal?.cancelled) throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw lastErr;
+}
+
+export { fetchJsonWith };
+
+/**
+ * Creates an `ethers` v6 `JsonRpcProvider` whose RPC requests route via `mixGetUrlWithRetry`
  * with `staticNetwork: true` so startup does not add extra round-trips.
  * @param {string} rpcUrl
  * @param {number} chainId
  * @param {number} [timeoutMs]
  */
-export function createNymEthersProvider(rpcUrl, chainId, timeoutMs = 30_000) {
+export function createNymEthersProvider(rpcUrl, chainId, timeoutMs = 25_000) {
   const request = new FetchRequest(rpcUrl);
   request.timeout = timeoutMs;
-  request.getUrlFunc = mixGetUrl;
+  request.getUrlFunc = (req, signal) => mixGetUrlWithRetry(req, signal, 2);
   return new JsonRpcProvider(request, chainId, { staticNetwork: true, cacheTimeout: -1 });
 }
 
@@ -143,7 +210,12 @@ export function createDirectEthersProvider(rpcUrl, chainId, timeoutMs = 15_000) 
  * Creates a `viem` PublicClient for BSC Mainnet (56) or Testnet (97) using an explicit `fetchFn`.
  * @param {{ chainId: number, rpcUrl: string, fetchFn?: typeof fetch, timeoutMs?: number }} cfg
  */
-export function createBscViemClient({ chainId, rpcUrl, fetchFn = mixFetch, timeoutMs = 30_000 }) {
+export function createBscViemClient({
+  chainId,
+  rpcUrl,
+  fetchFn = mixFetchWithRetry,
+  timeoutMs = 40_000,
+}) {
   const chain = chainId === 97 ? bscTestnet : bsc;
   return createPublicClient({
     chain,
@@ -157,12 +229,12 @@ export function createBscViemClient({ chainId, rpcUrl, fetchFn = mixFetch, timeo
  * @param {typeof fetch} fetchImpl
  * @param {string[]} [echoUrls]
  */
-export async function probeSourceIp(fetchImpl, echoUrls = DEFAULT_ECHO_URLS) {
+export async function probeSourceIp(fetchImpl, echoUrls = DEFAULT_ECHO_URLS, timeoutMs = 22_000) {
   const errors = [];
   for (const url of echoUrls) {
     try {
       const started = performance.now();
-      const response = await fetchImpl(url, { signal: AbortSignal.timeout(25_000) });
+      const response = await fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs) });
       if (!response.ok) {
         errors.push(`${url}: HTTP ${response.status}`);
         continue;

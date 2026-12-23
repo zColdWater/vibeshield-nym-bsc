@@ -1,19 +1,23 @@
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   BSC_NETWORKS,
   buildOfflineSignedBscDemoTx,
+  buildPolicyGatedOfflineBscTx,
   inspectBscTarget,
   resolveScanTarget,
 } from './bsc-guard.mjs';
 import { SocketBypassMonitor } from './bypass-monitor.mjs';
 import {
+  DEFAULT_VERIFIED_GATEWAYS,
+  DEFAULT_VERIFIED_IPRS,
   closeTunnel,
   createBscViemClient,
   createNymEthersProvider,
   ensureTunnel,
-  mixFetch,
+  mixFetchWithRetry,
 } from './nym-transport.mjs';
 import {
   formatRoutingReportMarkdown,
@@ -65,21 +69,30 @@ async function runScan(positional, flags) {
     const { setupMs } = await ensureTunnel(tunnelOpts);
 
     monitor.setPhase('app');
-    const ethersProvider = createNymEthersProvider(network.rpcUrl, network.chainId);
-    const viemClient = createBscViemClient({ ...network, fetchFn: mixFetch });
+    const rpcUrl = typeof flags['rpc-url'] === 'string' ? flags['rpc-url'] : network.rpcUrl;
+    const ethersProvider = createNymEthersProvider(rpcUrl, network.chainId);
+    const viemClient = createBscViemClient({ ...network, rpcUrl, fetchFn: mixFetchWithRetry });
     const result = await inspectBscTarget({
       networkKey: target.networkKey,
       address: target.address,
       domain: target.domain,
       owner: typeof flags.owner === 'string' ? flags.owner : null,
       spender: typeof flags.spender === 'string' ? flags.spender : null,
-      fetchImpl: mixFetch,
+      fetchImpl: mixFetchWithRetry,
       ethersProvider,
       viemClient,
     });
     const bypass = monitor.assertNoAppBypass();
     const signedDemo = flags['sign-offline']
-      ? await buildOfflineSignedBscDemoTx({ chainId: network.chainId, to: target.address })
+      ? await buildPolicyGatedOfflineBscTx({
+          scanResult: result,
+          chainId: network.chainId,
+          to: target.address,
+          action: typeof flags.action === 'string' ? flags.action : 'revoke',
+          spender: typeof flags.spender === 'string' ? flags.spender : null,
+          amountWei: typeof flags.amount === 'string' ? BigInt(flags.amount) : 0n,
+          overrideBlock: Boolean(flags['override-block']),
+        })
       : null;
 
     console.log(
@@ -105,6 +118,39 @@ async function runReport(flags) {
   const iterations = Number(flags.iterations || 3);
   const preferredGateway = typeof flags.gateway === 'string' ? flags.gateway : undefined;
   const preferredIpr = typeof flags.ipr === 'string' ? flags.ipr : undefined;
+
+  if (!preferredGateway && !preferredIpr && !flags['no-fallback']) {
+    const profiles = DEFAULT_VERIFIED_GATEWAYS.map((gateway, idx) => ({
+      gateway,
+      ipr: DEFAULT_VERIFIED_IPRS[idx] || 'auto',
+    }));
+    profiles.push({ gateway: 'auto', ipr: 'auto' });
+
+    const selfPath = fileURLToPath(import.meta.url);
+    for (let i = 0; i < profiles.length; i += 1) {
+      const { gateway, ipr } = profiles[i];
+      console.error(`[nym-report] trying profile ${i + 1}/${profiles.length}: gw=${gateway.slice(0, 10)}`);
+      const res = spawnSync(
+        process.execPath,
+        [
+          selfPath,
+          'routing-report',
+          '--iterations',
+          String(iterations),
+          '--gateway',
+          gateway,
+          '--ipr',
+          ipr,
+          '--no-fallback',
+        ],
+        { stdio: 'inherit', cwd: ROOT }
+      );
+      if (res.status === 0) return;
+      console.error(`[nym-report] profile ${i + 1} failed (exit=${res.status}); rotating to next verified Nym exit...`);
+    }
+    throw new Error('All verified Nym gateway/IPR profiles failed during routing-report.');
+  }
+
   const report = await generateLiveRoutingReport({ iterations, preferredGateway, preferredIpr });
   const md = formatRoutingReportMarkdown(report);
   mkdirSync(join(ROOT, 'reports'), { recursive: true });

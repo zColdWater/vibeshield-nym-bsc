@@ -1,12 +1,19 @@
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
 import http from 'node:http';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   BSC_PRESETS,
   buildOfflineSignedBscDemoTx,
+  buildPolicyGatedOfflineBscTx,
+  encodeBep20ApproveCalldata,
   evaluateSecurityPolicy,
+  extractShipBastionCriticalCount,
   inspectBscTarget,
   resolveScanTarget,
+  simulateEvmTx,
 } from '../src/bsc-guard.mjs';
 import { SocketBypassMonitor, supportsSocketChannel } from '../src/bypass-monitor.mjs';
 import { createCspStaticServer, STRICT_CSP_HEADER } from '../src/server.mjs';
@@ -58,10 +65,15 @@ test('SocketBypassMonitor permits setup tunnel hosts while rejecting other app h
   assert.equal(cleanSummary.passed, true);
   assert.deepEqual(cleanSummary.bypassHosts, []);
 
+  monitor.connections.push({ phase: 'app', host: 'gw.example.net', port: 80 });
+  const badPortSummary = monitor.summary();
+  assert.equal(badPortSummary.passed, false);
+  assert.deepEqual(badPortSummary.bypassHosts, ['gw.example.net:80']);
+
   monitor.connections.push({ phase: 'app', host: 'bsc-dataseed.bnbchain.org', port: 443 });
   const leakySummary = monitor.summary();
   assert.equal(leakySummary.passed, false);
-  assert.deepEqual(leakySummary.bypassHosts, ['bsc-dataseed.bnbchain.org:443']);
+  assert.deepEqual(leakySummary.bypassHosts, ['gw.example.net:80', 'bsc-dataseed.bnbchain.org:443']);
 });
 
 test('installLeakGuard blocks clearnet fetch and XHR to Nym-routed hosts', async () => {
@@ -119,6 +131,7 @@ test('BSC security policy and inspector block EOA, unlimited allowance, and crit
     getBlockNumber: async () => 148950000,
     getCode: async () => '0x6080604052',
     getStorage: async () => '0x' + '0'.repeat(64),
+    estimateGas: async () => 46_200n,
   };
   const mockViem = {
     getGasPrice: async () => 1_000_000_000n,
@@ -135,7 +148,12 @@ test('BSC security policy and inspector block EOA, unlimited allowance, and crit
   };
   const mockFetch = async () =>
     new Response(
-      JSON.stringify({ ok: true, domain: 'example.com', overall: { score: 82, grade: 'B' }, criticalIssues: 0 }),
+      JSON.stringify({
+        ok: true,
+        domain: 'example.com',
+        overall: { score: 82, grade: 'B' },
+        engines: { vibeshield: { critical: 0 } },
+      }),
       { status: 200 }
     );
 
@@ -150,11 +168,76 @@ test('BSC security policy and inspector block EOA, unlimited allowance, and crit
     viemClient: mockViem,
   });
   assert.equal(inspected.token.symbol, 'WBNB');
+  assert.equal(inspected.simulation.ok, true);
+  assert.equal(inspected.simulation.gasEstimate, '46200');
   assert.equal(inspected.policy.verdict, 'BLOCK');
+
+  // Policy gate refuses unsafe approve when verdict is BLOCK unless overrideBlock is true.
+  const refused = await buildPolicyGatedOfflineBscTx({
+    scanResult: inspected,
+    action: 'approve',
+    spender: '0x2222222222222222222222222222222222222222',
+    amountWei: 1_000n,
+  });
+  assert.equal(refused.blocked, true);
+  assert.equal(refused.reason, 'POLICY_BLOCK_REFUSED_SIGNING');
+
+  // Defensive revoke (approve 0) is allowed even under BLOCK and encodes exact 0x095ea7b3 selector.
+  const revokeTx = await buildPolicyGatedOfflineBscTx({
+    scanResult: inspected,
+    action: 'revoke',
+    spender: '0x2222222222222222222222222222222222222222',
+  });
+  assert.equal(revokeTx.blocked, false);
+  assert.equal(revokeTx.calldataSelector, '0x095ea7b3');
+  assert.equal(revokeTx.signatureVerified, true);
+
+  assert.equal(
+    extractShipBastionCriticalCount({ ok: true, engines: { vibeshield: { critical: 3 } } }),
+    3
+  );
+  assert.equal(encodeBep20ApproveCalldata({ spender: BSC_PRESETS['pancake-testnet'].address }).selector, '0x095ea7b3');
 
   const signed = await buildOfflineSignedBscDemoTx();
   assert.equal(signed.signatureVerified, true);
   assert.equal(signed.chainId, 97);
+});
+
+test('Isomorphic policy path runs without viemClient (browser ethers-only fallback) and handles sim revert', async () => {
+  const revertProvider = {
+    getBlockNumber: async () => 148950001,
+    getFeeData: async () => ({ gasPrice: 3_000_000_000n }),
+    getCode: async () => '0x6080604052',
+    getStorage: async () => '0x' + '0'.repeat(24) + '3333333333333333333333333333333333333333',
+    call: async () => '0x',
+    estimateGas: async () => {
+      throw new Error('execution reverted: paused');
+    },
+  };
+  const simOnly = await simulateEvmTx({
+    ethersProvider: revertProvider,
+    to: BSC_PRESETS['wbnb-testnet'].address,
+    data: '0x095ea7b3',
+  });
+  assert.equal(simOnly.ok, false);
+  assert.match(simOnly.error, /paused/);
+
+  const scan = await inspectBscTarget({
+    networkKey: 'bsc-testnet',
+    address: BSC_PRESETS['wbnb-testnet'].address,
+    domain: 'https://bad.example',
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({ ok: true, overall: { score: 75, grade: 'B' }, engines: { vibeshield: { critical: 1 } } }),
+        { status: 200 }
+      ),
+    ethersProvider: revertProvider,
+    simulateCalldata: '0x095ea7b3',
+  });
+  assert.equal(scan.target.proxyImplementation, '0x3333333333333333333333333333333333333333');
+  assert.equal(scan.domainSecurity.criticalIssues, 1);
+  assert.equal(scan.simulation.ok, false);
+  assert.equal(scan.policy.verdict, 'BLOCK');
 });
 
 test('RoutingReport formatting redacts direct IP and CSP server enforces strict directives', async () => {
@@ -189,4 +272,29 @@ test('RoutingReport formatting redacts direct IP and CSP server enforces strict 
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test('Built docs/ bundle stays synced with web/, includes inline favicon, worker chunks, and verified routing telemetry', () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+  const webHtml = readFileSync(join(root, 'web', 'index.html'), 'utf8');
+  const docsHtml = readFileSync(join(root, 'docs', 'index.html'), 'utf8');
+  assert.equal(docsHtml, webHtml);
+  assert.ok(docsHtml.includes('rel="icon"'));
+  assert.ok(existsSync(join(root, 'docs', '.nojekyll')));
+  const bundleJs = readFileSync(join(root, 'docs', 'app.bundle.js'), 'utf8');
+  assert.ok(bundleJs.length < 2_000_000, 'Main docs/app.bundle.js must externalize WASM worker chunks');
+  for (let i = 0; i < 10; i += 1) {
+    const chunkPath = join(root, 'docs', 'assets', `smolmix-worker.part-${String(i).padStart(2, '0')}.js`);
+    assert.ok(existsSync(chunkPath), `Missing worker chunk ${chunkPath}`);
+  }
+  for (const id of ['btn-echo', 'btn-leak', 'btn-scan', 'btn-sign', 'verdict-badge', 'tx-output']) {
+    assert.ok(docsHtml.includes(`id="${id}"`), `Missing DOM control #${id}`);
+  }
+  const latestReport = JSON.parse(readFileSync(join(root, 'docs', 'latest-routing-report.json'), 'utf8'));
+  assert.equal(latestReport.passed, true);
+  assert.equal(latestReport.sourceIp.differ, true);
+  assert.equal(latestReport.leakSelfTestPassed, true);
+  assert.ok(latestReport.bypassCheck.baselineConnectionCount > 0);
+  assert.ok(latestReport.sampleScan?.simulation?.ok === true);
+  assert.ok(latestReport.sampleSignedTx?.signatureVerified === true);
 });

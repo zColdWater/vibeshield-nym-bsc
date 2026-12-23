@@ -1,7 +1,7 @@
 {
-  "generatedAt": "2026-12-17T06:28:58.540Z",
+  "generatedAt": "2026-12-20T21:26:46.703Z",
   "nodeVersion": "22.18.0",
-  "tunnelSetupMs": 12127,
+  "tunnelSetupMs": 14928,
   "iterations": 3,
   "passed": true,
   "outboundFlows": [
@@ -18,20 +18,26 @@
       "reason": "Encrypted Sphinx mixnet packet transport to entry node (sees caller IP, never HTTP target)."
     },
     {
+      "flow": "DoH DNS resolution inside WASM",
+      "destination": "https://8.8.8.8/dns-query (fallback 1.1.1.1 / 9.9.9.9)",
+      "route": "mixnet",
+      "reason": "Executed inside smolmix-wasm over the IPR exit IP; prevents local OS UDP :53 DNS leaks."
+    },
+    {
       "flow": "IP echo check",
-      "destination": "https://api.ipify.org",
+      "destination": "https://icanhazip.com",
       "route": "mixnet",
       "reason": ""
     },
     {
       "flow": "BSC Testnet RPC (ethers mixGetUrl)",
-      "destination": "https://bsc-testnet-dataseed.bnbchain.org",
+      "destination": "https://bsc-testnet-rpc.publicnode.com",
       "route": "mixnet",
       "reason": ""
     },
     {
       "flow": "BSC Mainnet RPC (viem/ethers mixnet)",
-      "destination": "https://bsc-dataseed.bnbchain.org",
+      "destination": "https://bsc-rpc.publicnode.com",
       "route": "mixnet",
       "reason": ""
     },
@@ -49,8 +55,8 @@
     }
   ],
   "sourceIp": {
-    "echoUrl": "https://api.ipify.org",
-    "mixnetIp": "185.100.86.115",
+    "echoUrl": "https://icanhazip.com",
+    "mixnetIp": "89.36.162.71",
     "directIpRedacted": "REDACTED (direct IP verified != Nym exit IP)",
     "differ": true
   },
@@ -58,14 +64,18 @@
     "nodeVersion": "22.18.0",
     "tunnelHosts": [
       "validator.nymtech.net:443",
-      "nym-exit.node17.vinlexnodes.xyz:9001"
+      "ae1.oceanus-nym-vpn-exit.ch:9001"
     ],
     "countsByHostPhase": {
       "validator.nymtech.net:443 (setup)": 3,
-      "nym-exit.node17.vinlexnodes.xyz:9001 (setup)": 2
+      "ae1.oceanus-nym-vpn-exit.ch:9001 (setup)": 2,
+      "icanhazip.com:443 (baseline)": 2,
+      "bsc-testnet-rpc.publicnode.com:443 (baseline)": 1,
+      "bsc-rpc.publicnode.com:443 (baseline)": 3,
+      "api.shipbastion.com:443 (baseline)": 1
     },
     "appConnectionCount": 0,
-    "baselineConnectionCount": 0,
+    "baselineConnectionCount": 7,
     "bypassHosts": [],
     "appUdpCount": 0,
     "passed": true,
@@ -74,78 +84,78 @@
   "leakSelfTestPassed": true,
   "latencyBenchmarks": [
     {
-      "flow": "Echo IP (https://api.ipify.org)",
-      "mixnetMedianMs": 832,
+      "flow": "Echo IP (https://icanhazip.com)",
+      "mixnetMedianMs": 880,
       "mixnetRunsMs": [
-        2326,
-        832,
-        794
+        694,
+        880,
+        2746
       ],
-      "directMedianMs": 633,
+      "directMedianMs": 163,
       "directRunsMs": [
-        633,
-        698,
-        217
+        163,
+        12,
+        620
       ]
     },
     {
       "flow": "BSC Testnet eth_blockNumber (ethers)",
-      "mixnetMedianMs": 1189,
+      "mixnetMedianMs": 1477,
       "mixnetRunsMs": [
-        9906,
-        1189,
-        941
+        17310,
+        1477,
+        1214
       ],
-      "directMedianMs": 377,
+      "directMedianMs": 410,
       "directRunsMs": [
-        926,
-        200,
-        377
+        710,
+        410,
+        206
       ]
     },
     {
       "flow": "BSC Mainnet eth_blockNumber (viem)",
-      "mixnetMedianMs": 1230,
+      "mixnetMedianMs": 4212,
       "mixnetRunsMs": [
-        10060,
-        1230,
-        929
+        11700,
+        4212,
+        1848
       ],
-      "directMedianMs": 396,
+      "directMedianMs": 408,
       "directRunsMs": [
-        2428,
-        317,
-        396
+        408,
+        618,
+        288
       ]
     },
     {
       "flow": "BSC Mainnet USDT eth_getCode + block (viem+ethers)",
-      "mixnetMedianMs": 4068,
+      "mixnetMedianMs": 7238,
       "mixnetRunsMs": [
-        2051,
-        4068,
-        4268
+        4110,
+        7238,
+        8076
       ],
-      "directMedianMs": 1128,
+      "directMedianMs": 630,
       "directRunsMs": [
-        2028,
-        583,
-        1128
+        871,
+        593,
+        630
       ]
     },
     {
       "flow": "ShipBastion quick-score API",
-      "mixnetMedianMs": 1313,
+      "mixnetMedianMs": 2188,
       "mixnetRunsMs": [
-        15765,
-        916,
-        1313
+        19437,
+        1234,
+        2188
       ],
-      "directMedianMs": 245,
+      "directMedianMs": 849,
       "directRunsMs": [
-        2776,
-        245,
-        217
+        2895,
+        284,
+        849
       ]
     }
   ],
@@ -154,9 +164,9 @@
       "key": "bsc-testnet",
       "name": "BNB Smart Chain Testnet",
       "chainId": 97,
-      "rpcUrl": "https://bsc-testnet-dataseed.bnbchain.org"
+      "rpcUrl": "https://bsc-testnet-rpc.publicnode.com"
     },
-    "blockNumber": 148954529,
+    "blockNumber": 149648465,
     "gasPriceWei": "100000000",
     "target": {
       "address": "0xae13d989daC2f0dEbFf460aC112a837C89BAa7cd",
@@ -170,8 +180,15 @@
       "name": "Wrapped BNB",
       "symbol": "WBNB",
       "decimals": 18,
-      "totalSupply": "277587384051674229449254",
-      "allowance": null
+      "totalSupply": "277797354894981738648930",
+      "allowance": "0"
+    },
+    "simulation": {
+      "ok": true,
+      "to": "0xae13d989daC2f0dEbFf460aC112a837C89BAa7cd",
+      "selector": "0x095ea7b3",
+      "gasEstimate": "26422",
+      "error": null
     },
     "domainSecurity": {
       "status": 200,
@@ -179,7 +196,7 @@
       "overallScore": 83,
       "grade": "B",
       "criticalIssues": 0,
-      "elapsedMs": 4315
+      "elapsedMs": 4492
     },
     "policy": {
       "policyScore": 90,
@@ -187,5 +204,22 @@
       "minDomainScore": 55,
       "findings": []
     }
+  },
+  "sampleSignedTx": {
+    "blocked": false,
+    "action": "revoke",
+    "verdictAtSigning": "ALLOW",
+    "overrideApplied": false,
+    "ephemeralSigner": "0xD0f51742bdcda638b370bd417d8DE228Ba7a3f57",
+    "chainId": 97,
+    "to": "0xae13d989daC2f0dEbFf460aC112a837C89BAa7cd",
+    "calldataSelector": "0x095ea7b3",
+    "calldataHex": "0x095ea7b3000000000000000000000000d99d1c33f9fc3444f8101754abc46c52416550d10000000000000000000000000000000000000000000000000000000000000000",
+    "gasLimit": "31706",
+    "gasPriceWei": "100000000",
+    "txHash": "0x6ee69ad4fa98a4b5de1feb4f0ea7c67f0edd4046c5d801fbbf14a6d26b61cc22",
+    "rawLengthBytes": 171,
+    "rawSignedTx": "0xf8a9808405f5e100827bda94ae13d989dac2f0debff460ac112a837c89baa7cd80b844095ea7b3000000000000000000000000d99d1c33f9fc3444f8101754abc46c52416550d1000000000000000000000000000000000000000000000000000000000000000081e5a01f4b92a2d5112098201c96530eb1becfc7af1a68704fd90120137afa3274830ca03c4e57984b22e75a49ff89ac0dbb1c3c5013e0e3f540d99193b7a4ed8f869886",
+    "signatureVerified": true
   }
 }
