@@ -283,7 +283,7 @@ test('Built docs/ bundle stays synced with web/, includes inline favicon, worker
   assert.ok(existsSync(join(root, 'docs', '.nojekyll')));
   const bundleJs = readFileSync(join(root, 'docs', 'app.bundle.js'), 'utf8');
   assert.ok(bundleJs.length < 2_000_000, 'Main docs/app.bundle.js must externalize WASM worker chunks');
-  for (let i = 0; i < 10; i += 1) {
+  for (let i = 0; i < 20; i += 1) {
     const chunkPath = join(root, 'docs', 'assets', `smolmix-worker.part-${String(i).padStart(2, '0')}.js`);
     assert.ok(existsSync(chunkPath), `Missing worker chunk ${chunkPath}`);
   }

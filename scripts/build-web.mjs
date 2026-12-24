@@ -6,7 +6,7 @@ import esbuild from 'esbuild';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DOCS = join(ROOT, 'docs');
 const ASSETS = join(DOCS, 'assets');
-const CHUNK_COUNT = 10;
+const CHUNK_COUNT = 20;
 
 mkdirSync(DOCS, { recursive: true });
 writeFileSync(join(DOCS, '.nojekyll'), '', 'utf8');
